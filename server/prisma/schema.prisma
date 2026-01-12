@@ -1,0 +1,626 @@
+// Prisma Schema para Sistema ERP Integral - TypeScript Version
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enumeraciones
+enum Role {
+  ADMIN
+  WAREHOUSE
+  SALES
+  ACCOUNTING
+}
+
+enum MovementType {
+  IN_PURCHASE
+  IN_RETURN
+  IN_ADJUSTMENT
+  OUT_SALE
+  OUT_RETURN
+  OUT_ADJUSTMENT
+  OUT_MERMA
+  OUT_TRANSFER_IN
+  OUT_TRANSFER_OUT
+}
+
+enum SaleStatus {
+  PENDING
+  PARTIAL_PAID
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+enum PurchaseStatus {
+  PENDING
+  ORDERED
+  PARTIAL_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum CountStatus {
+  DRAFT
+  IN_PROGRESS
+  COMPLETED
+  APPLIED
+  CANCELLED
+}
+
+enum AccountStatus {
+  PENDING
+  PARTIAL
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  TRANSFER
+  CHECK
+  CREDIT
+  MIXED
+}
+
+// ==================== SEGURIDAD ====================
+
+model User {
+  id            Int           @id @default(autoincrement())
+  email         String        @unique
+  password      String
+  firstName     String
+  lastName      String
+  role          Role          @default(SALES)
+  isActive      Boolean       @default(true)
+  lastLogin     DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  sales         Sale[]
+  purchases     Purchase[]
+  counts        PhysicalCount[]
+  movements     InventoryMovement[]
+  auditLogs     AuditLog[]
+  refreshToken  RefreshToken?
+
+  @@index([email])
+  @@index([role])
+}
+
+model RefreshToken {
+  id        Int      @id @default(autoincrement())
+  token     String   @unique
+  userId    Int      @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  revoked   Boolean  @default(false)
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([userId])
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  userId      Int?
+  action      String
+  entity      String
+  entityId    Int?
+  oldValues   Json?
+  newValues   Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  user        User?    @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+// ==================== CATÁLOGOS ====================
+
+model Category {
+  id          Int        @id @default(autoincrement())
+  code        String     @unique
+  name        String
+  description String?
+  parentId    Int?
+  isActive    Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  parent      Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryHierarchy")
+  products    Product[]
+
+  @@index([code])
+  @@index([parentId])
+}
+
+model Warehouse {
+  id          Int              @id @default(autoincrement())
+  code        String           @unique
+  name        String
+  address     String?
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  products    ProductLocation[]
+  movements   InventoryMovement[]
+  counts      PhysicalCount[]
+  transfers   Transfer[]       @relation("FromWarehouse")
+  transfersTo Transfer[]       @relation("ToWarehouse")
+  locations   Location[]
+  productsByWarehouse Product[]
+  purchases   Purchase[]
+  sales       Sale[]
+
+  @@index([code])
+}
+
+model Location {
+  id          Int              @id @default(autoincrement())
+  code        String           @unique
+  name        String
+  warehouseId Int
+  isActive    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  warehouse   Warehouse        @relation(fields: [warehouseId], references: [id])
+  products    ProductLocation[]
+  product     Product[]
+
+  @@index([code])
+  @@index([warehouseId])
+}
+
+// ==================== PRODUCTOS ====================
+
+model Product {
+  id              Int              @id @default(autoincrement())
+  sku             String           @unique
+  barcode         String?          @unique
+  name            String
+  description     String?
+  categoryId      Int?
+  brand           String?
+  unit            String           @default("UNIDAD")
+  costPrice       Decimal          @db.Decimal(12, 4)
+  salePrice       Decimal          @db.Decimal(12, 4)
+  taxRate         Decimal          @default(0) @db.Decimal(5, 2)
+  stock           Int              @default(0)
+  minStock        Int              @default(5)
+  maxStock        Int?
+  locationId      Int?
+  warehouseId     Int?
+  isActive        Boolean          @default(true)
+  hasExpiration   Boolean          @default(false)
+  expirationDate  DateTime?
+  imageUrl        String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  category        Category?        @relation(fields: [categoryId], references: [id])
+  location        Location?        @relation(fields: [locationId], references: [id])
+  warehouse       Warehouse?       @relation(fields: [warehouseId], references: [id])
+  
+  purchaseItems   PurchaseItem[]
+  saleItems       SaleItem[]
+  movements       InventoryMovement[]
+  countItems      CountItem[]
+  kardex          KardexEntry[]
+  productLocations ProductLocation[]
+
+  @@index([sku])
+  @@index([barcode])
+  @@index([categoryId])
+  @@index([name])
+  @@index([stock])
+}
+
+model ProductLocation {
+  id          Int        @id @default(autoincrement())
+  productId   Int
+  warehouseId Int
+  locationId  Int?
+  quantity    Int        @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  product     Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  warehouse   Warehouse  @relation(fields: [warehouseId], references: [id])
+  location    Location?  @relation(fields: [locationId], references: [id])
+
+  @@unique([productId, warehouseId, locationId])
+  @@index([productId])
+  @@index([warehouseId])
+}
+
+// ==================== PROVEEDORES Y CLIENTES ====================
+
+model Supplier {
+  id              Int          @id @default(autoincrement())
+  code            String       @unique
+  name            String
+  contactName     String?
+  email           String?
+  phone           String?
+  address         String?
+  taxId           String?
+  paymentTerms    Int          @default(30)
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  purchases       Purchase[]
+  accountPayables AccountPayable[]
+
+  @@index([code])
+  @@index([name])
+}
+
+model Client {
+  id              Int            @id @default(autoincrement())
+  code            String         @unique
+  name            String
+  contactName     String?
+  email           String?
+  phone           String?
+  address         String?
+  taxId           String?
+  priceList       Int            @default(1)
+  creditLimit     Decimal        @default(0) @db.Decimal(12, 2)
+  creditDays      Int            @default(30)
+  currentDebt     Decimal        @default(0) @db.Decimal(12, 2)
+  isActive        Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  sales           Sale[]
+  accountReceives AccountReceive[]
+
+  @@index([code])
+  @@index([name])
+}
+
+// ==================== COMPRAS ====================
+
+model Purchase {
+  id              Int            @id @default(autoincrement())
+  purchaseNo      String         @unique
+  supplierId      Int
+  userId          Int
+  warehouseId     Int
+  status          PurchaseStatus @default(PENDING)
+  subtotal        Decimal        @db.Decimal(12, 2)
+  taxAmount       Decimal        @db.Decimal(12, 2)
+  total           Decimal        @db.Decimal(12, 2)
+  paidAmount      Decimal        @default(0) @db.Decimal(12, 2)
+  observations    String?
+  invoiceNumber   String?
+  expectedDate    DateTime?
+  receivedDate    DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  supplier        Supplier       @relation(fields: [supplierId], references: [id])
+  user            User           @relation(fields: [userId], references: [id])
+  warehouse       Warehouse      @relation(fields: [warehouseId], references: [id])
+  items           PurchaseItem[]
+  accountPayables AccountPayable[]
+
+  @@index([purchaseNo])
+  @@index([supplierId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model PurchaseItem {
+  id          Int      @id @default(autoincrement())
+  purchaseId  Int
+  productId   Int
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(12, 4)
+  total       Decimal  @db.Decimal(12, 2)
+  receivedQty Int      @default(0)
+
+  purchase    Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product     Product  @relation(fields: [productId], references: [id])
+
+  @@index([purchaseId])
+  @@index([productId])
+}
+
+// ==================== VENTAS ====================
+
+model Sale {
+  id                Int              @id @default(autoincrement())
+  invoiceNo         String           @unique
+  series            String
+  correlative       Int
+  clientId          Int?
+  userId            Int
+  warehouseId       Int
+  status            SaleStatus       @default(PENDING)
+  paymentMethod     PaymentMethod    @default(CASH)
+  subtotal          Decimal          @db.Decimal(12, 2)
+  discountAmount    Decimal          @default(0) @db.Decimal(12, 2)
+  taxAmount         Decimal          @db.Decimal(12, 2)
+  total             Decimal          @db.Decimal(12, 2)
+  paidAmount        Decimal          @default(0) @db.Decimal(12, 2)
+  costTotal         Decimal          @db.Decimal(12, 2)
+  profitMargin      Decimal          @db.Decimal(12, 2)
+  observations      String?
+  clientName        String?
+  clientTaxId       String?
+  isElectronic      Boolean          @default(true)
+  xmlUrl            String?
+  pdfUrl            String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  client            Client?          @relation(fields: [clientId], references: [id])
+  user              User             @relation(fields: [userId], references: [id])
+  warehouse         Warehouse        @relation(fields: [warehouseId], references: [id])
+  items             SaleItem[]
+  accountReceives   AccountReceive[]
+
+  @@index([invoiceNo])
+  @@index([clientId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([userId])
+}
+
+model SaleItem {
+  id          Int      @id @default(autoincrement())
+  saleId      Int
+  productId   Int
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(12, 4)
+  discount    Decimal  @default(0) @db.Decimal(12, 2)
+  taxRate     Decimal  @db.Decimal(5, 2)
+  total       Decimal  @db.Decimal(12, 2)
+  costPrice   Decimal  @db.Decimal(12, 4)
+  createdAt   DateTime @default(now())
+
+  sale        Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product     Product  @relation(fields: [productId], references: [id])
+
+  @@index([saleId])
+  @@index([productId])
+}
+
+// ==================== INVENTARIO ====================
+
+model InventoryMovement {
+  id              Int          @id @default(autoincrement())
+  productId       Int
+  warehouseId     Int
+  type            MovementType
+  quantity        Int
+  referenceType   String?
+  referenceId     Int?
+  previousStock   Int
+  newStock        Int
+  unitCost        Decimal?     @db.Decimal(12, 4)
+  totalCost       Decimal?     @db.Decimal(12, 2)
+  observations    String?
+  userId          Int
+  createdAt       DateTime     @default(now())
+
+  product         Product      @relation(fields: [productId], references: [id])
+  warehouse       Warehouse    @relation(fields: [warehouseId], references: [id])
+  user            User         @relation(fields: [userId], references: [id])
+
+  @@index([productId])
+  @@index([warehouseId])
+  @@index([type])
+  @@index([createdAt])
+}
+
+model KardexEntry {
+  id              Int          @id @default(autoincrement())
+  productId       Int
+  date            DateTime     @default(now())
+  type            MovementType
+  documentNo      String?
+  inQuantity      Int          @default(0)
+  outQuantity     Int          @default(0)
+  balance         Int
+  unitCost        Decimal      @db.Decimal(12, 4)
+  totalCost       Decimal      @db.Decimal(12, 2)
+  createdAt       DateTime     @default(now())
+
+  product         Product      @relation(fields: [productId], references: [id])
+
+  @@index([productId, date])
+  @@index([productId])
+}
+
+model Transfer {
+  id              Int            @id @default(autoincrement())
+  transferNo      String         @unique
+  fromWarehouseId Int
+  toWarehouseId   Int
+  status          CountStatus    @default(DRAFT)
+  observations    String?
+  userId          Int
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  fromWarehouse   Warehouse      @relation("FromWarehouse", fields: [fromWarehouseId], references: [id])
+  toWarehouse     Warehouse      @relation("ToWarehouse", fields: [toWarehouseId], references: [id])
+  items           TransferItem[]
+
+  @@index([transferNo])
+  @@index([fromWarehouseId])
+  @@index([toWarehouseId])
+}
+
+model TransferItem {
+  id          Int      @id @default(autoincrement())
+  transferId  Int
+  productId   Int
+  quantity    Int
+  receivedQty Int      @default(0)
+
+  transfer    Transfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+
+  @@index([transferId])
+  @@index([productId])
+}
+
+// ==================== CONTEOS FÍSICOS ====================
+
+model PhysicalCount {
+  id          Int          @id @default(autoincrement())
+  code        String       @unique
+  warehouseId Int
+  userId      Int
+  status      CountStatus  @default(DRAFT)
+  observations String?
+  startedAt   DateTime?
+  completedAt DateTime?
+  appliedAt   DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  warehouse   Warehouse    @relation(fields: [warehouseId], references: [id])
+  user        User         @relation(fields: [userId], references: [id])
+  items       CountItem[]
+
+  @@index([code])
+  @@index([warehouseId])
+  @@index([status])
+}
+
+model CountItem {
+  id              Int            @id @default(autoincrement())
+  countId         Int
+  productId       Int
+  systemStock     Int
+  countedStock    Int?
+  difference      Int?
+  isCounted       Boolean        @default(false)
+  countedAt       DateTime?
+  observations    String?
+
+  count           PhysicalCount  @relation(fields: [countId], references: [id], onDelete: Cascade)
+  product         Product        @relation(fields: [productId], references: [id])
+
+  @@index([countId])
+  @@index([productId])
+}
+
+// ==================== CUENTAS ====================
+
+model AccountReceive {
+  id          Int            @id @default(autoincrement())
+  saleId      Int            @unique
+  clientId    Int?
+  amount      Decimal        @db.Decimal(12, 2)
+  paidAmount  Decimal        @default(0) @db.Decimal(12, 2)
+  dueDate     DateTime
+  status      AccountStatus  @default(PENDING)
+  observations String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  sale        Sale           @relation(fields: [saleId], references: [id])
+  client      Client?        @relation(fields: [clientId], references: [id])
+  payments    Payment[]
+
+  @@index([saleId])
+  @@index([clientId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+model AccountPayable {
+  id          Int            @id @default(autoincrement())
+  purchaseId  Int            @unique
+  supplierId  Int
+  amount      Decimal        @db.Decimal(12, 2)
+  paidAmount  Decimal        @default(0) @db.Decimal(12, 2)
+  dueDate     DateTime
+  status      AccountStatus  @default(PENDING)
+  observations String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  purchase    Purchase       @relation(fields: [purchaseId], references: [id])
+  supplier    Supplier       @relation(fields: [supplierId], references: [id])
+  payments    Payment[]
+
+  @@index([purchaseId])
+  @@index([supplierId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+model Payment {
+  id                  Int            @id @default(autoincrement())
+  accountReceiveId    Int?
+  accountPayableId    Int?
+  amount              Decimal        @db.Decimal(12, 2)
+  paymentMethod       PaymentMethod
+  reference           String?
+  observations        String?
+  createdAt           DateTime       @default(now())
+
+  accountReceive      AccountReceive? @relation(fields: [accountReceiveId], references: [id])
+  accountPayable      AccountPayable? @relation(fields: [accountPayableId], references: [id])
+
+  @@index([accountReceiveId])
+  @@index([accountPayableId])
+}
+
+// ==================== CONFIGURACIÓN ====================
+
+model CompanyConfig {
+  id              Int      @id @default(autoincrement())
+  companyName     String
+  taxId           String   @unique
+  address         String?
+  phone           String?
+  email           String?
+  website         String?
+  logoUrl         String?
+  invoiceSeries   String   @default("001")
+  invoiceStart    Int      @default(1)
+  receiptSeries   String   @default("R001")
+  receiptStart    Int      @default(1)
+  currency        String   @default("USD")
+  taxRate         Decimal  @default(0) @db.Decimal(5, 2)
+  timezone        String   @default("America/Lima")
+  fiscalYearStart Int      @default(1)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model Sequence {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  prefix      String
+  current     Int      @default(0)
+  padding     Int      @default(6)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([name])
+}
